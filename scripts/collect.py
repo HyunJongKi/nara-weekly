@@ -289,11 +289,29 @@ def _iter_pages(ep: Endpoint, service_key: str, lookback: int, lookahead: int) -
             "orderEndYm": (now + timedelta(days=lookahead)).strftime("%Y%m"),
         }
     else:
-        date_params = {
-            "inqryBgnDt": (now - timedelta(days=lookback)).strftime("%Y%m%d") + "0000",
-            "inqryEndDt": (now + timedelta(days=lookahead)).strftime("%Y%m%d") + "2359",
-        }
+        # [ISP Q14] G2B 조회기간 제한(최대 7일) 대응 — 등록일시 기준 조회창을 7일 단위로 나눠 호출.
+        # 등록일시는 미래가 없으므로 종료일은 내일로 제한(불필요한 빈 호출 방지).
+        start = now - timedelta(days=lookback)
+        end = min(now + timedelta(days=lookahead), now + timedelta(days=1))
+        for w0, w1 in _date_windows(start, end, 7):
+            yield from _iter_window(url, service_key, ep, {
+                "inqryBgnDt": w0.strftime("%Y%m%d") + "0000",
+                "inqryEndDt": w1.strftime("%Y%m%d") + "2359",
+            })
+        return
+    yield from _iter_window(url, service_key, ep, date_params)
 
+
+def _date_windows(start, end, days):
+    """[start, end] 를 days 일 이하 구간으로 나눈다(경계 겹침 없음, 날짜 단위)."""
+    cur = start
+    while cur.date() <= end.date():
+        w1 = min(cur + timedelta(days=days - 1), end)
+        yield cur, w1
+        cur = w1 + timedelta(days=1)
+
+
+def _iter_window(url: str, service_key: str, ep: Endpoint, date_params: dict[str, Any]) -> Iterable[dict[str, Any]]:
     page = 1
     rows = 100
     while True:
